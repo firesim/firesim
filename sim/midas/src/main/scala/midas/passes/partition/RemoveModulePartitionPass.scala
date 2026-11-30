@@ -329,26 +329,25 @@ class GenerateCutBridgeInGroupedWrapper extends Transform with DependencyAPIMigr
     m.copy(body = body)
   }
 
-  // Clock-typed ports are not carried by the cut bridge (collectDirectionIO only collects UInt and
-  // Reset). Modules that re-export a clock, such as rocket-chip Clusters (ClusterPRCIDomain wires
-  // clockNode := element.csbus.fixedClockNode, so the cluster has clock *outputs* next to its
-  // clock-group *inputs*), would otherwise leave the wrapper's clock output undriven
-  // ("Reference p0_auto_..._fixedClockNode_anon_out_clock is not fully initialized").
-  // Drive each clock output from the clock-group input it was derived from: the cluster's
-  // <bus>_fixedClockNode_anon_out_clock is the clock of bus <bus>, which arrives as
-  // all_clock_groups_in_*_member_<bus>_*_clock. It must NOT be driven from the wrapper's own
-  // "clock": ClusterPRCIDomain feeds the exported clock back as the element's implicit clock
-  // (element_reset_domain.clockNode := ... := domain.clockNode), so that would be a
-  // combinational loop through the clock network. Any clock input works in a single-clock FireSim
-  // target, so fall back to the first clock input, and only then to "clock".
+  // The cut bridge carries only UInt and Reset ports, so clock outputs of a removed module (e.g. a
+  // rocket-chip Cluster re-exporting <bus>_fixedClockNode_anon_out_clock) would be left undriven.
+  // Drive each from the matching all_clock_groups_in_*_member_<bus>_*_clock input, not from the
+  // wrapper's implicit "clock": the Cluster feeds its exported clock back as its own implicit clock,
+  // so that would form a combinational loop. Fall back to the instance's first clock input, then to
+  // "clock".
   private def clockOutputPortConns(m: Module): Seq[Connect] = {
     val clockInputs = m.ports.collect { case Port(_, name, Input, ClockType) if (name != "clock") => name }
     val busOfOutput = "_([A-Za-z0-9]+)_fixedClockNode_".r
+    // In a grouped wrapper, InsertWrapper prefixes each instance's ports with p<idx>_; only consider
+    // clock inputs of the same instance so one instance's clock never drives another's.
+    val instPrefix  = "^p[0-9]+_".r
     def sourceFor(outName: String): String = {
-      val byBus = busOfOutput
+      val pfx      = instPrefix.findFirstIn(outName).getOrElse("")
+      val sameInst = clockInputs.filter(_.startsWith(pfx))
+      val byBus    = busOfOutput
         .findFirstMatchIn(outName)
-        .flatMap(mm => clockInputs.find(_.contains("member_" + mm.group(1) + "_")))
-      byBus.orElse(clockInputs.headOption).getOrElse("clock")
+        .flatMap(mm => sameInst.find(_.contains("member_" + mm.group(1) + "_")))
+      byBus.orElse(sameInst.headOption).getOrElse("clock")
     }
     m.ports.collect {
       case Port(_, name, Output, ClockType) if (name != "clock") =>
