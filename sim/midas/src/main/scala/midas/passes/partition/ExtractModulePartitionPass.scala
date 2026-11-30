@@ -56,12 +56,10 @@ class GenerateFireSimWrapper extends Transform with DependencyAPIMigration with 
     es.map(unpackPortExpr(_, base))
   }
 
-  // Clock-typed ports other than the implicit "clock" are not carried by the cut bridge. Modules
-  // that take clocks through their diplomatic IO (rocket-chip Clusters receive the subsystem's
-  // clock groups as auto_all_clock_groups_in_*_clock inputs) would leave those inputs undriven in
-  // the extracted partition. Each partition is a single clock domain, so drive them all with the
-  // partition's clock; the module's clock outputs (e.g. csbus_fixedClockNode_anon_out_clock) are
-  // simply left unobserved here. The base-side counterpart is in RemoveModulePartitionPass.
+  // The cut bridge carries only UInt and Reset ports, so non-implicit clock inputs of the extracted
+  // module (e.g. a rocket-chip Cluster's auto_all_clock_groups_in_*_clock) would be left undriven.
+  // A partition is a single clock domain, so drive them all from the partition clock.
+  // The base-side counterpart is clockOutputPortConns in RemoveModulePartitionPass.
   def clockInputPortConns(m: DefModule, extractedModule: DefInstance, buildtopClock: DefWire): Seq[Connect] = {
     m.ports.collect {
       case Port(_, name, Input, ClockType) if (name != "clock") =>
@@ -540,7 +538,8 @@ class GenerateFireSimWrapper extends Transform with DependencyAPIMigration with 
       srcBridgeClockConnection,
       srcBridgeResetConnection,
     ) ++
-      srcBridgeConns
+      srcBridgeConns ++
+      clockInputPortConns(m, extractedModule, buildtopClock)
 
     val insts = Seq(
       peekPokeBridge,
