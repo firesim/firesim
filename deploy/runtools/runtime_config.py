@@ -442,7 +442,7 @@ class RuntimeHWConfig:
     def get_boot_simulation_command(
         self,
         slotid: int,
-        all_macs: Sequence[MacAddress],
+        all_macs: Sequence[Optional[MacAddress]],
         all_rootfses: Sequence[Optional[str]],
         all_linklatencies: Sequence[int],
         all_netbws: Sequence[int],
@@ -856,7 +856,7 @@ class RuntimeBuildRecipeConfig(RuntimeHWConfig):
     def get_boot_simulation_command(
         self,
         slotid: int,
-        all_macs: Sequence[MacAddress],
+        all_macs: Sequence[Optional[MacAddress]],
         all_rootfses: Sequence[Optional[str]],
         all_linklatencies: Sequence[int],
         all_netbws: Sequence[int],

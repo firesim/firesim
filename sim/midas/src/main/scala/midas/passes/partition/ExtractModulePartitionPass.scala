@@ -56,6 +56,17 @@ class GenerateFireSimWrapper extends Transform with DependencyAPIMigration with 
     es.map(unpackPortExpr(_, base))
   }
 
+  // The cut bridge carries only UInt and Reset ports, so non-implicit clock inputs of the extracted
+  // module (e.g. a rocket-chip Cluster's auto_all_clock_groups_in_*_clock) would be left undriven.
+  // A partition is a single clock domain, so drive them all from the partition clock.
+  // The base-side counterpart is clockOutputPortConns in RemoveModulePartitionPass.
+  def clockInputPortConns(m: DefModule, extractedModule: DefInstance, buildtopClock: DefWire): Seq[Connect] = {
+    m.ports.collect {
+      case Port(_, name, Input, ClockType) if (name != "clock") =>
+        Connect(NoInfo, WSubField(WRef(extractedModule.name), name), WRef(buildtopClock.name))
+    }
+  }
+
   def genDefaultBridges(): (DefInstance, DefInstance, DefInstance) = {
     val peekPokeBridge = genBridgeModuleAndInstance(
       instanceName = "extractPeekPokeBridge",
@@ -303,7 +314,8 @@ class GenerateFireSimWrapper extends Transform with DependencyAPIMigration with 
       rhsCutBridgeResetConnection,
     ) ++
       lhsInBridgeConnections ++
-      rhsInBridgeConnections
+      rhsInBridgeConnections ++
+      clockInputPortConns(m, extractedModule, buildtopClock)
 
     val statements = instances ++ connections
     val body       = new Block(statements)
@@ -383,7 +395,8 @@ class GenerateFireSimWrapper extends Transform with DependencyAPIMigration with 
       cutBridgeClockConnection,
       cutBridgeResetConnection,
     ) ++
-      inBridgeConnections
+      inBridgeConnections ++
+      clockInputPortConns(m, extractedModule, buildtopClock)
 
     val instances = Seq(
       peekPokeBridge,
@@ -525,7 +538,8 @@ class GenerateFireSimWrapper extends Transform with DependencyAPIMigration with 
       srcBridgeClockConnection,
       srcBridgeResetConnection,
     ) ++
-      srcBridgeConns
+      srcBridgeConns ++
+      clockInputPortConns(m, extractedModule, buildtopClock)
 
     val insts = Seq(
       peekPokeBridge,
