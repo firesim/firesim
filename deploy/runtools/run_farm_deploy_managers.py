@@ -694,6 +694,11 @@ class EC2InstanceDeployManager(InstanceDeployManager):
     HUGEPAGES_PER_SIM: int = 8
     HUGEPAGES_SLACK: int = 8
 
+    # F2 XDMA shell version (aws-fpga shell_version.txt).
+    XDMA_SHELL_VERSION: str = "0x10052623"
+    # cl_firesim PCIe device ID (CL_SH_ID0[31:16]); XDMA driver binds to it.
+    CL_FIRESIM_DEVICE_ID: str = "0xf002"
+
     def __init__(self, parent_node: Inst) -> None:
         super().__init__(parent_node)
         self.nbd_tracker = NBDTracker()
@@ -726,26 +731,6 @@ class EC2InstanceDeployManager(InstanceDeployManager):
                 run("cd aws-fpga && git checkout " + aws_fpga_upstream_version)
             with cd(f"/home/{os.environ['USER']}/aws-fpga"):
                 run("source sdk_setup.sh")
-
-    def fpga_node_xdma(self) -> None:
-        """Copy XDMA infra to remote node. This assumes that the driver was
-        already built and that a binary exists in the directory on this machine
-        """
-        if self.instance_assigned_simulations():
-            self.instance_logger("""Copying AWS FPGA XDMA driver to remote node.""")
-            run(f"mkdir -p /home/{os.environ['USER']}/xdma/")
-            put(
-                "../platforms/f2/aws-fpga-firesim-f2/sdk/dma_ip_drivers/XDMA/linux-kernel",
-                f"/home/{os.environ['USER']}/xdma/",
-                mirror_local_mode=True,
-            )
-            with cd(f"/home/{os.environ['USER']}/xdma/linux-kernel/xdma/"), prefix(
-                "export PATH=/usr/bin:$PATH"
-            ):
-                # prefix only needed if conda env is earlier in PATH
-                # see build-setup-nolog.sh for explanation.
-                run("make clean")
-                run("make")
 
     def unload_xrt_and_xocl(self) -> None:
         if self.instance_assigned_simulations():
@@ -903,18 +888,30 @@ class EC2InstanceDeployManager(InstanceDeployManager):
                     )
                 )
 
+    def flashed_xdma_shell(self) -> bool:
+        """True if any simulation slot's loaded AFI uses the XDMA shell."""
+        if not self.instance_assigned_simulations():
+            return False
+        for slotno in range(len(self.parent_node.sim_slots)):
+            out = run(f"sudo fpga-describe-local-image -S {slotno} -H")
+            # The AFI row's last column is ShVersion.
+            for line in str(out).splitlines():
+                fields = line.split()
+                if (
+                    fields
+                    and fields[0] == "AFI"
+                    and fields[-1].lower() == self.XDMA_SHELL_VERSION
+                ):
+                    return True
+        return False
+
     def load_xdma(self) -> None:
-        """load the xdma kernel module."""
+        """Install/load the XDMA driver via aws-fpga's install_xdma_driver.sh.
+        Run after flashing so the driver binds to the AFIs."""
         if self.instance_assigned_simulations():
-            # fpga mgmt tools seem to force load xocl after a flash now...
-            # xocl conflicts with the xdma driver, which we actually want to use
-            # so we just remove everything for good measure before loading xdma:
-            self.unload_xdma()
-            # now load xdma
-            self.instance_logger("Loading XDMA Driver Kernel Module.")
-            # TODO: can make these values automatically be chosen based on link lat
+            self.instance_logger("Installing and loading XDMA Driver Kernel Module.")
             run(
-                f"sudo insmod /home/{os.environ['USER']}/xdma/linux-kernel/xdma/xdma.ko poll_mode=1"  # rh: renamed to fit submodule
+                f"/home/{os.environ['USER']}/aws-fpga/developer_resources/runtime_ami_builder/scripts/install_xdma_driver.sh -d {self.CL_FIRESIM_DEVICE_ID}"
             )
 
     def start_ila_server(self) -> None:
@@ -954,12 +951,9 @@ class EC2InstanceDeployManager(InstanceDeployManager):
                 self.get_and_install_aws_fpga_sdk()
                 # PCIM streams DMA into hugepages; reserve before any sim starts
                 self.reserve_hugepages()
-                # unload any existing edma/xdma/xocl
+                # unload any existing xdma/xocl before clearing/flashing
                 self.unload_xrt_and_xocl()
-                # # copy xdma driver # rh: commenting out for now to prevent loading of xdma.
-                # self.fpga_node_xdma()
-                # # load xdma
-                # self.load_xdma()
+                self.unload_xdma()
 
             # setup nbd/qcow infra
             self.sim_node_qcow()
@@ -971,8 +965,9 @@ class EC2InstanceDeployManager(InstanceDeployManager):
                 self.clear_fpgas()
                 self.flash_fpgas()
 
-                # # re-load XDMA # rh: commenting out for now to prevent loading of xdma.
-                # self.load_xdma()
+                # XDMA shell AFIs need the XDMA driver
+                if self.flashed_xdma_shell():
+                    self.load_xdma()
 
                 # restart (or start form scratch) ila server
                 self.kill_ila_server()
