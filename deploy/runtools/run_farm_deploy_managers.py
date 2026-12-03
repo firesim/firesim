@@ -965,9 +965,12 @@ class EC2InstanceDeployManager(InstanceDeployManager):
                 self.clear_fpgas()
                 self.flash_fpgas()
 
-                # XDMA shell AFIs need the XDMA driver
+                # XDMA shell AFIs need the XDMA driver; else unload it, since an
+                # installed driver auto-binds to the cl_firesim device ID on flash
                 if self.flashed_xdma_shell():
                     self.load_xdma()
+                else:
+                    self.unload_xdma()
 
                 # restart (or start form scratch) ila server
                 self.kill_ila_server()
