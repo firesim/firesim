@@ -214,9 +214,11 @@ class F2BitBuilder(BitBuilder):
 
     Attributes:
         s3_bucketname: S3 bucketname for AFI builds.
+        shell_mode: AWS shell to build against (xdma_shell or small_shell).
     """
 
     s3_bucketname: str
+    shell_mode: str
 
     def __init__(self, build_config: BuildConfig, args: Dict[str, Any]) -> None:
         super().__init__(build_config, args)
@@ -225,6 +227,12 @@ class F2BitBuilder(BitBuilder):
     def _parse_args(self) -> None:
         """Parse bitbuilder arguments."""
         self.s3_bucketname = self.args["s3_bucket_name"]
+        self.shell_mode = self.args.get("shell_mode", "xdma_shell")
+        if self.shell_mode not in ("xdma_shell", "small_shell"):
+            raise Exception(
+                f"Invalid shell_mode '{self.shell_mode}' in F2 bit builder recipe. "
+                "Must be xdma_shell or small_shell."
+            )
         if valid_aws_configure_creds():
             if self.args["append_userid_region"]:
                 self.s3_bucketname += "-" + get_aws_userid() + "-" + get_aws_region()
@@ -383,7 +391,7 @@ class F2BitBuilder(BitBuilder):
 
         with InfoStreamLogger("stdout"), settings(warn_only=True):
             vivado_result = run(
-                f"{cl_dir}/build-bitstream.sh --cl_dir {cl_dir} --frequency {fpga_frequency} --strategy {build_strategy}"
+                f"{cl_dir}/build-bitstream.sh --cl_dir {cl_dir} --frequency {fpga_frequency} --strategy {build_strategy} --mode {self.shell_mode}"
             )
             vivado_rc = vivado_result.return_code
 
