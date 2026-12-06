@@ -58,7 +58,10 @@ class GenerateFireSimWrapper extends Transform with DependencyAPIMigration with 
 
   // The cut bridge carries only UInt and Reset ports, so non-implicit clock inputs of the extracted
   // module (e.g. a rocket-chip Cluster's auto_all_clock_groups_in_*_clock) would be left undriven.
-  // A partition is a single clock domain, so drive them all from the partition clock.
+  // Like the rest of this pass (see the single-output RationalClockBridge below), this assumes each
+  // partition is one synchronous clock domain: every such clock input is driven from the partition
+  // clock, which is only correct if it runs 1:1 with that clock in the unpartitioned design.
+  // Partitions with multiple clock domains are not supported.
   // The base-side counterpart is clockOutputPortConns in RemoveModulePartitionPass.
   def clockInputPortConns(m: DefModule, extractedModule: DefInstance, buildtopClock: DefWire): Seq[Connect] = {
     m.ports.collect {
