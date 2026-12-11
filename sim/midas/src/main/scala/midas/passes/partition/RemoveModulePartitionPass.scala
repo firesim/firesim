@@ -217,7 +217,8 @@ class GenerateCutBridgeInGroupedWrapper extends Transform with DependencyAPIMigr
     }.flatten
 
     // Construct a new body containing the bridge
-    val connectionsToAdd = bridgeClockResetConnection ++ Seq(inBridgeConnection) ++ outBridgeConnections
+    val connectionsToAdd =
+      bridgeClockResetConnection ++ Seq(inBridgeConnection) ++ outBridgeConnections ++ clockOutputPortConns(m)
     val nodesToAdd       = inPortsCat
     val newStatements    = (bridgeInstance +: (nodesToAdd +: connectionsToAdd))
     val newBody          = new Block(newStatements)
@@ -323,9 +324,37 @@ class GenerateCutBridgeInGroupedWrapper extends Transform with DependencyAPIMigr
       Seq()
     }
 
-    val stmts = srcStmts ++ sinkStmts
+    val stmts = srcStmts ++ sinkStmts ++ clockOutputPortConns(m)
     val body  = new Block(stmts)
     m.copy(body = body)
+  }
+
+  // The cut bridge carries only UInt and Reset ports, so clock outputs of a removed module (e.g. a
+  // rocket-chip Cluster re-exporting <bus>_fixedClockNode_anon_out_clock) would be left undriven.
+  // Drive each from the matching all_clock_groups_in_*_member_<bus>_*_clock input, not from the
+  // wrapper's implicit "clock": the Cluster feeds its exported clock back as its own implicit clock,
+  // so that would form a combinational loop. Fall back to the instance's first clock input, then to
+  // "clock".
+  private def clockOutputPortConns(m: Module): Seq[Connect] = {
+    val clockInputs = m.ports.collect { case Port(_, name, Input, ClockType) if (name != "clock") => name }
+    val busOfOutput = "_([A-Za-z0-9]+)_fixedClockNode_".r
+    // In a grouped wrapper, InsertWrapper prefixes each instance's ports with p<idx>_; only consider
+    // clock inputs of the same instance so one instance's clock never drives another's.
+    val instPrefix  = "^p[0-9]+_".r
+    def sourceFor(outName: String): String = {
+      val pfx      = instPrefix.findFirstIn(outName).getOrElse("")
+      val sameInst = clockInputs.filter(_.startsWith(pfx))
+      val byBus    = busOfOutput
+        .findFirstMatchIn(outName)
+        .flatMap(mm => sameInst.find(_.contains("member_" + mm.group(1) + "_")))
+      byBus.orElse(sameInst.headOption).getOrElse("clock")
+    }
+    m.ports.collect {
+      case Port(_, name, Output, ClockType) if (name != "clock") =>
+        val src = sourceFor(name)
+        println(s"clock output port ${name} driven from ${src}")
+        Connect(NoInfo, WRef(name), WRef(src))
+    }
   }
 
   private def removeModule(
