@@ -17,6 +17,29 @@
 #include <fpga_mgmt.h>
 #include <fpga_pci.h>
 
+// From SDK fpga_dma.h, which isn't valid C++ (C99 `[static N]` parameter).
+extern "C" {
+enum fpga_dma_driver {
+  FPGA_DMA_EDMA,
+  FPGA_DMA_XDMA,
+};
+int fpga_dma_open_queue(enum fpga_dma_driver which_driver,
+                        int slot_id,
+                        int channel,
+                        bool is_read);
+int fpga_dma_burst_read(int fd,
+                        uint8_t *buffer,
+                        size_t xfer_sz,
+                        size_t address);
+int fpga_dma_burst_write(int fd,
+                         uint8_t *buffer,
+                         size_t xfer_sz,
+                         size_t address);
+int fpga_pci_get_dma_device_num(enum fpga_dma_driver which_driver,
+                                int slot_id,
+                                int *device_num);
+}
+
 class simif_f2_t final : public simif_t, public BiDirectionalManagedStreamIO {
 public:
   simif_f2_t(const TargetConfig &config, const std::vector<std::string> &args);
@@ -37,6 +60,9 @@ public:
    * be enabled (see definition). */
   void ensure_bus_master_enabled(const struct fpga_pci_resource_map &map);
 
+  /** Open XDMA H2C/C2H queues if the XDMA driver is bound to this slot. */
+  void xdma_setup(int slot_id);
+
 private:
   uint32_t mmio_read(size_t addr) override { return read(addr); }
   void mmio_write(size_t addr, uint32_t value) override {
@@ -53,8 +79,9 @@ private:
   /** Hugepages mapped for FPGA-managed streams, unmapped on teardown. */
   std::vector<std::pair<uint64_t, size_t>> dma_buffers;
 
-  // int edma_write_fd; // rh: i'm leaving this in as a reminder that the beta starts soon and all this work will be for nothing
-  // int edma_read_fd;
+  /** XDMA queue fds; -1 means CPU-managed transfers use BAR4 MMIO. */
+  int xdma_write_fd = -1;
+  int xdma_read_fd = -1;
   pci_bar_handle_t pci_bar_handle;
   pci_bar_handle_t pci_bar4_handle;
 };
@@ -107,6 +134,14 @@ void simif_f2_t::fpga_shutdown() {
   rc = fpga_pci_detach(pci_bar4_handle);
   if (rc) {
     fprintf(stderr, "Failure while detaching from the fpga (BAR4): %d\n", rc);
+  }
+  if (xdma_write_fd >= 0) {
+    close(xdma_write_fd);
+    xdma_write_fd = -1;
+  }
+  if (xdma_read_fd >= 0) {
+    close(xdma_read_fd);
+    xdma_read_fd = -1;
   }
 }
 
@@ -228,6 +263,38 @@ void simif_f2_t::fpga_setup(int slot_id, const std::string &agfi) {
   rc = fpga_pci_attach(slot_id, FPGA_APP_PF, APP_PF_BAR4, BURST_CAPABLE, &pci_bar4_handle);
   check_rc(rc, "fpga_pci_attach BAR4 FAILED");
   printf("Attached to BAR4 (PCIS)\n");
+
+  xdma_setup(slot_id);
+}
+
+// XDMA shell: use the XDMA queues (same PCIS address space as BAR4).
+// No XDMA device bound (Small Shell or no driver): fall back to BAR4 MMIO.
+void simif_f2_t::xdma_setup(int slot_id) {
+  if (access("/sys/class/xdma", F_OK) != 0) {
+    printf("XDMA driver not loaded; using BAR4 MMIO for CPU-managed "
+           "transfers\n");
+    return;
+  }
+
+  int device_num = -1;
+  int rc = fpga_pci_get_dma_device_num(FPGA_DMA_XDMA, slot_id, &device_num);
+  if (rc) {
+    printf("No XDMA device bound to slot %d; using BAR4 MMIO for "
+           "CPU-managed transfers\n",
+           slot_id);
+    return;
+  }
+
+  xdma_write_fd = fpga_dma_open_queue(FPGA_DMA_XDMA, slot_id, 0, false);
+  if (xdma_write_fd < 0)
+    check_rc(1, "Cannot open XDMA H2C queue 0");
+  xdma_read_fd = fpga_dma_open_queue(FPGA_DMA_XDMA, slot_id, 0, true);
+  if (xdma_read_fd < 0)
+    check_rc(1, "Cannot open XDMA C2H queue 0");
+
+  printf("Using XDMA queues /dev/xdma%d_{h2c,c2h}_0 for CPU-managed "
+         "transfers\n",
+         device_num);
 }
 
 /**
@@ -433,8 +500,14 @@ uint32_t simif_f2_t::read(size_t addr) {
   return value & 0xFFFFFFFF;
 }
 
-// rh: replace XDMA with 32b reads over the 512b beat
+// Without XDMA: 32b reads over the 512b beat
 size_t simif_f2_t::cpu_managed_axi4_read(size_t addr, char *data, size_t size) {
+  if (xdma_read_fd >= 0) {
+    int rc = fpga_dma_burst_read(xdma_read_fd, (uint8_t *)data, size, addr);
+    check_rc(rc, "XDMA read FAILED");
+    return size;
+  }
+
   // fprintf(stderr, "PCIS read:  addr=0x%lx size=%zu\n", addr, size); // rh: log PCIS reads
   size_t bytes_read = 0;
   uint32_t *data32 = (uint32_t *)data;
@@ -450,8 +523,14 @@ size_t simif_f2_t::cpu_managed_axi4_read(size_t addr, char *data, size_t size) {
   return bytes_read;
 }
 
-// rh: replace XDMA with burst
+// Without XDMA: BAR4 write burst
 size_t simif_f2_t::cpu_managed_axi4_write(size_t addr, const char *data, size_t size) {
+  if (xdma_write_fd >= 0) {
+    int rc = fpga_dma_burst_write(xdma_write_fd, (uint8_t *)data, size, addr);
+    check_rc(rc, "XDMA write FAILED");
+    return size;
+  }
+
   // fprintf(stderr, "PCIS write: addr=0x%lx size=%zu\n", addr, size); //rh: log PCIS writes
   int rc = fpga_pci_write_burst(pci_bar4_handle, addr, (uint32_t *) data, size / 4);
   check_rc(rc, "PCIS write FAILED");
