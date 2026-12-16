@@ -15,10 +15,10 @@ $(xcelium): export CXXFLAGS := $(CXXFLAGS) $(common_cxx_flags) $(XCELIUM_CXXOPTS
 # -Wl,--no-as-needed
 $(xcelium): export LDFLAGS := $(LDFLAGS) $(common_ld_flags) -Wl,-rpath='$$$$ORIGIN'
 
-xcelium_driver_deps := $(header) $(DRIVER_CC) $(DRIVER_H) $(midas_cc) $(midas_h)
+xcelium_driver_deps := $(header) $(DRIVER_CC) $(DRIVER_H) $(midas_cc) $(midas_h) $(simulator_resource_deps)
 
 define make_xcelium
-	$(MAKE) -C $(simif_dir) $(1) \
+	$(MAKE) -C $(simif_dir) $(if $(filter circt,$(GOLDENGATE_COMPILER)),-f Makefile.resources) $(1) \
 		PLATFORM=$(PLATFORM) \
 		DRIVER_NAME=$(DESIGN) \
 		GEN_FILE_BASENAME=$(BASE_FILE_NAME) \

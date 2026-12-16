@@ -17,10 +17,10 @@ $(vcs) $(vcs_post_synth) $(vcs_debug) $(vcs_post_synth_debug): export CXXFLAGS :
 # Conservatively set --no-as-needed in case --as-needed is defined in LDFLAGS.
 $(vcs) $(vcs_post_synth) $(vcs_debug) $(vcs_post_synth_debug): export LDFLAGS := $(LDFLAGS) -Wl,--no-as-needed $(common_ld_flags) -Wl,-rpath='$$$$ORIGIN'
 
-vcs_driver_deps := $(header) $(DRIVER_CC) $(DRIVER_H) $(midas_cc) $(midas_h)
+vcs_driver_deps := $(header) $(DRIVER_CC) $(DRIVER_H) $(midas_cc) $(midas_h) $(simulator_resource_deps)
 
 define make_vcs
-	$(MAKE) -C $(simif_dir) $(1) \
+	$(MAKE) -C $(simif_dir) $(if $(filter circt,$(GOLDENGATE_COMPILER)),-f Makefile.resources) $(1) \
 		PLATFORM=$(PLATFORM) \
 		DRIVER_NAME=$(DESIGN) \
 		GEN_FILE_BASENAME=$(BASE_FILE_NAME) \
