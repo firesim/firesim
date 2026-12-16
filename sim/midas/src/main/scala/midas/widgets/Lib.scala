@@ -133,11 +133,12 @@ class MultiQueue[T <: Data](
   val deqAddrReg = RegNext(io.deqAddr)
 
   when(do_enq) {
-    ram(Cat(io.enqAddr, enqPtrs(io.enqAddr))) := io.enq.bits
-    enqPtrs(io.enqAddr)                       := enqPtrs(io.enqAddr) + 1.U
+    val address = if (entries == 1) io.enqAddr else Cat(io.enqAddr, enqPtrs(io.enqAddr))
+    ram(address) := io.enq.bits
+    enqPtrs(io.enqAddr) := (if (entries == 1) 0.U else enqPtrs(io.enqAddr) + 1.U)
   }
   when(do_deq) {
-    deqPtrs(deqAddrReg) := deqPtrs(deqAddrReg) + 1.U
+    deqPtrs(deqAddrReg) := (if (entries == 1) 0.U else deqPtrs(deqAddrReg) + 1.U)
   }
   when(io.enqAddr === deqAddrReg) {
     when(do_enq =/= do_deq) {
@@ -154,8 +155,9 @@ class MultiQueue[T <: Data](
 
   val deqPtr   = Wire(UInt())
   when(do_deq && (deqAddrReg === io.deqAddr)) {
-    deqPtr := deqPtrs(io.deqAddr) + 1.U
-    empty  := (deqPtrs(io.deqAddr) + 1.U) === enqPtrs(io.deqAddr)
+    val nextPtr = if (entries == 1) 0.U else deqPtrs(io.deqAddr) + 1.U
+    deqPtr := nextPtr
+    empty  := nextPtr === enqPtrs(io.deqAddr)
   }.otherwise {
     deqPtr := deqPtrs(io.deqAddr)
     empty  := ptr_matches(io.deqAddr) && !maybe_full(io.deqAddr)
@@ -164,7 +166,8 @@ class MultiQueue[T <: Data](
   io.empty     := empty
   io.deq.valid := deqValid
   io.enq.ready := !full
-  io.deq.bits  := ram.read(Cat(io.deqAddr, deqPtr))
+  val readAddress = if (entries == 1) io.deqAddr else Cat(io.deqAddr, deqPtr)
+  io.deq.bits  := ram.read(readAddress)
 }
 
 case class Permissions(readable: Boolean, writeable: Boolean)

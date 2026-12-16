@@ -133,7 +133,7 @@ class F1Config
     }) ++ new SimConfig)
 
 class F2Config
-    extends Config(new Config((_, _, _) => {
+    extends Config(new WithPCIMPorts ++ new Config((_, _, _) => {
       case Platform                    => (p: Parameters) => new F1Shim()(p)
       case HasDMAChannel               => true
       case StreamEngineInstantiatorKey => (e: StreamEngineParameters, p: Parameters) => new CPUManagedStreamEngine(p, e)
@@ -149,7 +149,7 @@ class F2Config
       case CtrlNastiKey                => NastiParameters(32, 32, 12)
       case HostMemChannelKey           =>
         HostMemChannelParams(
-          size      = 0x400000000L, // 16 GiB
+          size      = 0x1000000000L, // 64 GiB
           beatBytes = 8,
           idBits    = 16,
         )
@@ -174,6 +174,37 @@ class XilinxAlveoU200Config
     }) ++ new XilinxAlveoU250Config)
 
 class XilinxAlveoU280Config extends XilinxAlveoU200Config
+
+class CorigineMimicTurboGTConfig
+    extends Config(new Config((_, _, _) => {
+      case HostMemChannelKey  =>
+        HostMemChannelParams(
+          size      = 0x200000000L, // 8 GiB — MimicTurbo GT has 4× 16 Gb x16 DDR4 components
+          beatBytes = 8,
+          idBits    = 16,
+        )
+      case F1ShimHasQSFPPorts => true
+    }) ++ new XilinxAlveoU250Config)
+
+class XilinxAlveoV80Config
+    extends Config(new Config((_, _, _) => {
+      case HostMemChannelKey  =>
+        HostMemChannelParams(
+          size      = 0x800000000L, // 32 GiB — V80 DDR4 capacity
+          beatBytes = 8,
+          idBits    = 16,
+        )
+      // The V80 shell's io_pcis port is 6 bits wide
+      case CPUManagedAXI4Key  =>
+        Some(
+          CPUManagedAXI4Params(
+            addrBits = 64,
+            dataBits = 512,
+            idBits   = 6,
+          )
+        )
+      case F1ShimHasQSFPPorts => false
+    }) ++ new XilinxAlveoU250Config)
 
 class NitefuryConfig
     extends Config(new Config((_, _, _) => {

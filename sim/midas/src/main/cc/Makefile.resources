@@ -1,0 +1,21 @@
+# The native compiler publishes opaque C/C++ resources separately from RTL.
+# Keep the existing SDK makefile usable by consumers without a resource list.
+include Makefile
+
+resource_dpi_list := $(GEN_DIR)/$(GEN_FILE_BASENAME).dpi-sources.f
+resource_dpi_sources := $(addprefix $(GEN_DIR)/,$(file <$(resource_dpi_list)))
+resource_headers := $(wildcard $(GEN_DIR)/*.h $(GEN_DIR)/*.hh $(GEN_DIR)/*.hpp $(GEN_DIR)/*.hxx $(GEN_DIR)/*.vh $(GEN_DIR)/*.svh)
+resource_dependencies := $(wildcard $(resource_dpi_list)) $(resource_headers)
+
+verilator_cc += $(resource_dpi_sources)
+vcs_cc += $(resource_dpi_sources)
+xcelium_cc += $(resource_dpi_sources)
+
+override VERILATOR_FLAGS += +incdir+$(GEN_DIR)
+override VCS_FLAGS += +incdir+$(GEN_DIR)
+xcelium_rtl_flags += +incdir+$(GEN_DIR)
+
+$(OUT_DIR)/V$(DRIVER_NAME) $(OUT_DIR)/V$(DRIVER_NAME)-debug \
+$(OUT_DIR)/$(DRIVER_NAME) $(OUT_DIR)/$(DRIVER_NAME)-debug \
+$(OUT_DIR)/$(DRIVER_NAME)-post-synth $(OUT_DIR)/$(DRIVER_NAME)-post-synth-debug \
+$(xc_sharedlib) $(xc_workdir): $(resource_dpi_sources) $(resource_dependencies)

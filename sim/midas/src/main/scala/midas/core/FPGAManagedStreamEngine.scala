@@ -112,6 +112,8 @@ class FPGAManagedStreamEngine(p: Parameters, val params: StreamEngineParameters)
       val idle :: sendAddress :: sendData :: Nil = Enum(3)
       val state                                  = RegInit(idle)
       val beatsToSendMinus1                      = RegInit(0.U(log2Ceil(pageBeats + 1).W))
+      val requestBeats                           = Reg(UInt(log2Ceil(pageBeats + 1).W))
+      val requestAddress                         = Reg(UInt(axi4.params.addrBits.W))
 
       // Ensure we do not cross page boundaries per AXI4 spec.
       val beatsToPageBoundary = if (streamEngineForP2P) {
@@ -132,7 +134,7 @@ class FPGAManagedStreamEngine(p: Parameters, val params: StreamEngineParameters)
       // we ensure the buffer size is a multiple of page size
 
       val writeableBeats       = writeBounds.reduce { (a, b) => Mux(a < b, a, b) }
-      val writeableBeatsMinus1 = writeableBeats - 1.U
+      val requestBeatsMinus1   = requestBeats - 1.U
 
       // This register resets itself to 0 on cycles it is not set by the host
       // CPU.  If it is non-zero it was written to in the last cycle, and so we
@@ -149,8 +151,11 @@ class FPGAManagedStreamEngine(p: Parameters, val params: StreamEngineParameters)
         }
       }
 
-      val doFlush, inFlush                   = RegInit(false.B)
-      val flushBeatsToIssue, flushBeatsToAck = RegInit(0.U(log2Ceil(cpuBufferDepthBeats + 1).W))
+      val doFlush, inFlush = RegInit(false.B)
+      // The outgoing queue can hold two pages even when the configured CPU
+      // buffer depth is only just larger than one page.
+      val flushCounterWidth = log2Ceil(math.max(cpuBufferDepthBeats, 2 * pageBeats) + 1)
+      val flushBeatsToIssue, flushBeatsToAck = RegInit(0.U(flushCounterWidth.W))
 
       assert(readCredits >= bytesConsumedByCPU, "Driver read more bytes than available in circular buffer.")
       assert(
@@ -168,19 +173,24 @@ class FPGAManagedStreamEngine(p: Parameters, val params: StreamEngineParameters)
           }
           val start =
             (inflightBeatCounts.io.enq.ready) &&
+              (writeableBeats =/= 0.U) &&
               ((flushBeatsToIssue =/= 0.U) || (writeableBeats === beatsToPageBoundary))
 
-          when(start) { state := sendAddress }
+          when(start) {
+            state          := sendAddress
+            requestBeats   := writeableBeats
+            requestAddress := Cat(toHostPhysAddrHigh, toHostPhysAddrLow) + writePtr
+          }
         }
         is(sendAddress) {
           when(axi4.aw.fire) {
             state             := sendData
-            beatsToSendMinus1 := writeableBeatsMinus1
-            writePtr          := writePtr + (writeableBeats * beatBytes.U)
+            beatsToSendMinus1 := requestBeatsMinus1
+            writePtr          := writePtr + (requestBeats * beatBytes.U)
             if (!streamEngineForP2P) {
-              writeCredits := writeCredits + bytesConsumedByCPU - (writeableBeats * beatBytes.U)
+              writeCredits := writeCredits + bytesConsumedByCPU - (requestBeats * beatBytes.U)
             }
-            flushBeatsToIssue := Mux(flushBeatsToIssue < writeableBeats, 0.U, flushBeatsToIssue - writeableBeats)
+            flushBeatsToIssue := Mux(flushBeatsToIssue < requestBeats, 0.U, flushBeatsToIssue - requestBeats)
           }
         }
         is(sendData) {
@@ -193,8 +203,9 @@ class FPGAManagedStreamEngine(p: Parameters, val params: StreamEngineParameters)
 
       axi4.aw.valid      := (state === sendAddress)
       axi4.aw.bits.id    := 0.U
-      axi4.aw.bits.addr  := Cat(toHostPhysAddrHigh, toHostPhysAddrLow) + writePtr
-      axi4.aw.bits.len   := writeableBeatsMinus1
+      // Queue occupancy and CPU credits can change while AW is stalled.
+      axi4.aw.bits.addr  := requestAddress
+      axi4.aw.bits.len   := requestBeatsMinus1
       axi4.aw.bits.size  := (log2Ceil(beatBytes)).U
       // This is assumed but not exposed by the PCIM interface, and is the
       // default transaction type supported by XDMA-backed AXI4 IFs anyways
@@ -209,7 +220,7 @@ class FPGAManagedStreamEngine(p: Parameters, val params: StreamEngineParameters)
       axi4.aw.bits.lock  := 0.U // Normal, non-exclusive
 
       inflightBeatCounts.io.enq.valid         := axi4.aw.fire
-      inflightBeatCounts.io.enq.bits.numBeats := writeableBeats
+      inflightBeatCounts.io.enq.bits.numBeats := requestBeats
       inflightBeatCounts.io.enq.bits.isFlush  := flushBeatsToIssue =/= 0.U
 
       axi4.w.valid              := (state === sendData) && outgoingQueueIO.deq.valid

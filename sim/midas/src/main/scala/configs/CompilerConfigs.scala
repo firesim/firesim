@@ -96,7 +96,7 @@ class BaseF2Config
       new WithDefaultMemModel ++
         new WithWiringTransform ++
         new WithAsyncResetReplacement ++
-        new midas.EC2F2Config
+        new midas.F2Config
     )
 
 class BaseXilinxAlveoU200Config
@@ -121,6 +121,24 @@ class BaseXilinxAlveoU280Config
         new WithWiringTransform ++
         new WithAsyncResetReplacement ++
         new midas.XilinxAlveoU280Config
+    )
+
+class BaseCorigineMimicTurboGTConfig
+    extends Config(
+      // Corigine MimicTurbo GT only has 8GB of onboard DRAM
+      new WithDramOrganization(maxRanks = 4, maxBanks = 8, dramSize = BigInt(1) << 33) ++
+        new WithDefaultMemModel ++
+        new WithWiringTransform ++
+        new WithAsyncResetReplacement ++
+        new midas.CorigineMimicTurboGTConfig
+    )
+
+class BaseXilinxAlveoV80Config
+    extends Config(
+      new WithDefaultMemModel ++
+        new WithWiringTransform ++
+        new WithAsyncResetReplacement ++
+        new midas.XilinxAlveoV80Config
     )
 
 class BaseNitefuryConfig
@@ -159,6 +177,31 @@ class DefaultF1Config
       new BaseBridgesConfig ++
         new midas.F1Config
     )
+
+class DefaultF2Config
+    extends Config(
+      new BaseBridgesConfig ++
+        new midas.F2Config
+    )
+
+class DefaultF2FRFCFS16GBQuadRankConfig
+    extends Config(
+      new FRFCFS16GBQuadRank ++
+        new DefaultF2Config
+    )
+
+class DefaultF2LLCConfig
+    extends Config(
+      new FRFCFS64GBQuadRankLLC4MB ++
+        new midas.F2Config
+    )
+
+class DefaultF2FRFCFS64GBQuadRankConfig
+    extends Config(
+      new FRFCFS64GBQuadRank ++
+        new DefaultF2Config
+    )
+
 class DefaultVitisConfig
     extends Config(
       new BaseBridgesConfig ++
