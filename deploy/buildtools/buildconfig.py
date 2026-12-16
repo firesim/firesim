@@ -261,7 +261,7 @@ class BuildConfig:
         Returns:
             Fully specified make command.
         """
-        compiler = "circt" if "FIRESIM_USE_CIRCT" in os.environ else "sfc"
+        compiler = "circt" if os.environ.get("FIRESIM_USE_CIRCT", "0") != "0" else "sfc"
         return f"""make GOLDENGATE_COMPILER={compiler} PLATFORM={self.PLATFORM} TARGET_PROJECT={self.TARGET_PROJECT} {extra_target_project_make_args(self.TARGET_PROJECT, self.TARGET_PROJECT_MAKEFRAG, deploy_dir)} DESIGN={self.DESIGN} TARGET_CONFIG={self.TARGET_CONFIG} PLATFORM_CONFIG={self.PLATFORM_CONFIG} {recipe}"""
 
     def __repr__(self) -> str:

@@ -25,9 +25,13 @@ simulator_resource_deps = $(wildcard $(GENERATED_DIR)/$(BASE_FILE_NAME).dpi-sour
 # extracted used to generate new runtime configurations.
 fame_annos := $(GENERATED_DIR)/post-bridge-extraction.json
 
-# Export FIRESIM_USE_CIRCT (even an empty value) for native Golden Gate.
+# Set FIRESIM_USE_CIRCT to 0 or unset it to use SFC.
 # Manager recipes pass the selection explicitly across shell boundaries.
+ifeq ($(FIRESIM_USE_CIRCT),0)
+GOLDENGATE_COMPILER ?= sfc
+else
 GOLDENGATE_COMPILER ?= $(if $(filter undefined,$(origin FIRESIM_USE_CIRCT)),sfc,circt)
+endif
 
 .PHONY: verilog compile
 verilog: $(simulator_verilog)

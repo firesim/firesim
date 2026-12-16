@@ -263,6 +263,9 @@ static mlir::LogicalResult emitAutoILAAnalysis(CircuitOp circuit,
 }
 
 int main(int argc, char **argv) {
+  llvm::errs() << "\033[1;31mThis is the experimental CIRCT compiler. "
+                  "Use cy --flags to set FIRESIM_USE_CIRCT to 0, or unset it, to use SFC.\033[0m\n";
+
   bool materializeRAM = argc == 8 && llvm::StringRef(argv[6]) == "--materialize-ram-model";
   bool emitAsyncRAM = argc == 8 && llvm::StringRef(argv[6]) == "--emit-async-ram";
   bool wrapRAMModel = argc == 9 && llvm::StringRef(argv[6]) == "--wrap-ram-model";
