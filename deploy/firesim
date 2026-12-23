@@ -269,8 +269,12 @@ def buildbitstream(build_config_file: BuildConfigFile) -> None:
         execute(build_config.bitbuilder.replace_rtl, hosts=['localhost'])
         execute(build_config.bitbuilder.build_driver, hosts=['localhost'])
 
+    interrupted = False
+
     def release_build_hosts_handler(sig, frame) -> None:
         """ Handler that prompts to release build farm hosts if you press ctrl-c. """
+        nonlocal interrupted
+        interrupted = True
         rootLogger.info("You pressed ctrl-c, so builds have been killed.")
 
         userconfirm = "yes"
@@ -286,14 +290,6 @@ def buildbitstream(build_config_file: BuildConfigFile) -> None:
 
     signal.signal(signal.SIGINT, release_build_hosts_handler)
 
-    # local items (replace_rtl) need to be called in a loop, for each config
-    # remote items will map themselves
-    build_config_file.request_build_hosts()
-
-    # confirm that build hosts are in running state so that they have
-    # been assigned IP addresses
-    build_config_file.wait_on_build_host_initializations()
-
     @parallel
     def parallel_build_helper(config_file: BuildConfigFile, bypass: bool = False) -> bool:
         """Wrap parallel portion of ``build_bitstream``
@@ -308,8 +304,25 @@ def buildbitstream(build_config_file: BuildConfigFile) -> None:
         build_config_file = config_file.get_build_by_ip(env.host_string)
         return build_config_file.bitbuilder.build_bitstream(bypass)
 
-    # run builds, then terminate instances
-    results = execute(parallel_build_helper, build_config_file, hosts=build_config_file.build_ip_set)
+    try:
+        # local items (replace_rtl) need to be called in a loop, for each config
+        # remote items will map themselves
+        build_config_file.request_build_hosts()
+
+        # confirm that build hosts are in running state so that they have
+        # been assigned IP addresses
+        build_config_file.wait_on_build_host_initializations()
+
+        # run builds, then terminate instances
+        results = execute(parallel_build_helper, build_config_file, hosts=build_config_file.build_ip_set)
+    except BaseException:
+        # each build releases its own host when it returns, but not if it raises
+        # or never starts. ctrl-c is left to the handler above.
+        if not interrupted:
+            rootLogger.critical("ERROR: buildbitstream failed. Releasing build farm hosts.")
+            build_config_file.release_build_hosts()
+        raise
+
     if False in results.values():
         rootLogger.critical("ERROR: A bitstream build failed.")
         sys.exit(1)

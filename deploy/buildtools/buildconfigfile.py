@@ -153,9 +153,27 @@ class BuildConfigFile:
                 self.build_ip_set.add(ip)
 
     def release_build_hosts(self) -> None:
-        """Terminate all build instances that are launched."""
+        """Terminate all build instances that are launched.
+
+        A host which cannot be released does not stop the others from being released.
+
+        Raises:
+            Exception: If any build host could not be released.
+        """
+        failed_builds = []
         for build in self.builds_list:
-            self.build_farm.release_build_host(build)
+            # a failed launch leaves some builds without a host
+            if not any(h.build_config == build for h in self.build_farm.build_hosts):
+                continue
+            try:
+                self.build_farm.release_build_host(build)
+            except Exception:
+                rootLogger.exception(f"Failed to release build host for {build.name}")
+                failed_builds.append(build.name)
+        if failed_builds:
+            raise Exception(
+                f"Unable to release build hosts for: {', '.join(failed_builds)}. Check for instances that are still running."
+            )
 
     def get_build_by_ip(self, nodeip: str) -> BuildConfig:
         """Obtain the build config for a particular IP address.
